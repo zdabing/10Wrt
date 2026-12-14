@@ -6,6 +6,7 @@ on:
     paths:
       - 'scripts/rust-dist-cache.py'
       - 'scripts/test-rust-dist-cache.py'
+      - '.github/workflows/build-common.yml'
       - '.github/workflows/rust-cache-check.yml'
   pull_request:
     paths:

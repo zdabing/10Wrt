@@ -35,8 +35,9 @@ fi
 BANNER_FILE="package/base-files/files/etc/banner"
 if [ -f "$BANNER_FILE" ]; then
     sed -i "/Build date:/d" "$BANNER_FILE"
-    # 同时把编译信息追加到 banner 描述行（LuCI 概览页显示的就是这一行）
-    sed -E -i "s/(OpenWrt|ImmortalWrt) [^ ]* [^,]*, [^ ]*/& (Build ${BUILD_DATE})/" "$BANNER_FILE"
+    sed -E -i "s/ \(Build [0-9-]+\)//g" "$BANNER_FILE"
+    # 同时把编译信息追加到 banner 描述行（兼容模板占位符 %D %V, %C 与已展开的 OpenWrt/ImmortalWrt 行）
+    sed -E -i "s/(%D|OpenWrt|ImmortalWrt) [^,]*, [^ ]*/& (Build ${BUILD_DATE})/" "$BANNER_FILE"
     echo "Build date: ${BUILD_DATE}" >> "$BANNER_FILE"
     echo ">>> 构建日期已写入 banner"
 fi

@@ -54,7 +54,7 @@
 - `dnsmasq-full` (含 ipset 支持)
 - `firewall4` (nftables)
 - `curl` / `wget` / `bind-dig`
-- `ip-full` / `iperf3` / `tcpdump` / `traceroute` / `ethtool` / `irqbalance`
+- `ip-full` / `iperf3` / `tcpdump` / `ethtool` / `irqbalance`
 - `librespeed-cli`（Go 版命令行测速，luci-app-librespeed 的后端）
 
 #### DDNS 支持
@@ -90,9 +90,9 @@
 
 - 开启 **Packet Steering**（全核软中断均衡 `packet_steering='2'` + RFS 流亲和 `steering_flows='128'`）
 - 默认通过 `etc/sysctl.d/99-10wrt-network.conf` 启用 **TCP BBR** 并调优 socket 缓冲、网卡接收队列及 RFS 流表（用户可在 `/etc/sysctl.conf` 覆盖）
-- 默认启用 **irqbalance** 分配硬件中断；R5C 使用 `kmod-r8125-rss` 启用多接收队列和多发送队列，与普通 `kmod-r8125` 互斥。
+- 默认启用 **irqbalance** 分配硬件中断；R5C 启用网卡多接收/发送队列与 RSS（OpenWrt 使用 `kmod-r8125-rss` 与普通 `kmod-r8125` 互斥；ImmortalWrt 的 `kmod-r8125` 已内置 RSS，无需独立变体）。
 - 时区设为 `Asia/Shanghai`
-- Luci 诊断地址改百度
+- Luci 诊断地址改为国内站点（`www.doubao.com`）
 - 启动小米 CDN 坏节点规避（`/root/mijia-guard.sh`，之后每 15 分钟由 cron 接管）
 
 ### 小米 CDN 坏节点规避
@@ -121,7 +121,7 @@
 /root/mijia-bypass-test.sh -m     # 只打印手工验证步骤（找台 LAN 里的 PC 自己 curl）
 ```
 
-内核需要 `kmod-veth`（已并入 `configs/*.seed`）。缺它时脚本会报「未测」并列出手工步骤，
+内核需要 `kmod-veth`（已并入 `configs/*/*.seed`）。缺它时脚本会报「未测」并列出手工步骤，
 **不会退回回环测试** —— 那条路径不经过 LAN 入口，测出来的"成功"是假阳性。
 
 ---
@@ -172,7 +172,7 @@ x86/64 和 R5C 默认使用 Zen 主题，并内置同一份 `luci-zen` 源码中
 ### x86/64 刷机
 
 ```bash
-# 解压
+# 解压（ImmortalWrt 对应 immortalwrt-*-x86-64-generic-ext4-combined-efi.img.gz）
 gunzip openwrt-*-x86-64-generic-ext4-combined-efi.img.gz
 
 # 写入 U 盘或硬盘（替换 /dev/sdX 为实际设备）

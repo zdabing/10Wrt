@@ -32,6 +32,10 @@ concurrency:
   group: build-r5c-${{ inputs.distro || 'openwrt' }}-${{ github.ref }}
   cancel-in-progress: false
 
+permissions:
+  contents: write
+  actions: write
+
 jobs:
   build:
     uses: ./.github/workflows/build-common.yml
