@@ -1,249 +1,43 @@
 name: Build x86/64
-run-name: Build ImmortalWrt x86/64
+run-name: Build x86/64 (${{ inputs.distro || 'openwrt' }} / ${{ inputs.version || 'openwrt-25.12' }})
 
 on:
   workflow_dispatch:
     inputs:
+      distro:
+        description: '源码发行版（openwrt 或 immortalwrt）'
+        required: true
+        default: 'openwrt'
+        type: choice
+        options:
+          - openwrt
+          - immortalwrt
       version:
-        description: 'ImmortalWrt 版本分支'
-        required: false
+        description: 'OpenWrt / ImmortalWrt 源码分支'
+        required: true
         default: 'openwrt-25.12'
         type: string
+      zen_ref:
+        description: 'Zen 源码分支或标签'
+        required: false
+        default: 'main'
+        type: string
+      publish_release:
+        description: '是否发布 Release 并清理旧版本'
+        required: false
+        default: true
+        type: boolean
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
-permissions:
-  contents: write
-  actions: write
+  group: build-x86-${{ inputs.distro || 'openwrt' }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
-    runs-on: ubuntu-latest
-
-    env:
-      IMMORTALWRT_REPO: https://github.com/immortalwrt/immortalwrt.git
-      IMMORTALWRT_VERSION: ${{ inputs.version || 'openwrt-25.12' }}
-
-    steps:
-      - name: 检出配置仓库
-        uses: actions/checkout@v6
-        with:
-          path: config
-
-      - name: 验证发布脚本
-        run: |
-          python3 config/.github/scripts/test-publish-firmware.py
-          python3 config/.github/scripts/test-zen-support.py
-
-      - name: 清理磁盘空间
-        run: |
-          # 释放 GitHub 托管 Runner 预装的大体积无用文件，避免编译中途磁盘耗尽
-          # （从零编译工具链+内核+全量 Go 包需 25~40G，初始仅 ~20G 可用，曾因此失败）
-          # 注意：不删 /opt/hostedtoolcache —— actions/cache 等 Node 20+ 复合 action 依赖它
-          sudo apt clean
-          sudo apt-get -y autoremove --purge >/dev/null 2>&1 || true
-          sudo rm -rf /usr/share/dotnet
-          sudo rm -rf /usr/local/lib/android    # Android SDK（~10GB+）
-          sudo rm -rf /opt/ghc
-          sudo rm -rf /usr/local/share/boost
-          sudo rm -rf /usr/share/swift          # ~5GB
-          sudo rm -rf /usr/share/powershell
-          sudo rm -rf /usr/lib/mono
-          sudo rm -rf /usr/local/go             # 构建用自建 go-cross，不需要系统 Go
-          df -h
-
-      - name: 安装编译依赖
-        run: |
-          sudo apt update
-          sudo apt install -y --no-install-recommends \
-            build-essential bash curl file gawk gcc-multilib \
-            gettext git graphviz libelf-dev libncurses5-dev \
-            libssl-dev python3 python3-setuptools python3-pyelftools \
-            rsync swig unzip wget zlib1g-dev \
-            clang llvm nodejs npm
-          # pnpm（luci-app-daed 前端构建需要）
-          sudo npm install -g pnpm
-
-      - name: 检出 ImmortalWrt 源码
-        run: |
-          git clone --depth=1 -b ${{ env.IMMORTALWRT_VERSION }} \
-            ${{ env.IMMORTALWRT_REPO }} immortalwrt
-
-      - name: 还原 dl 缓存
-        uses: actions/cache@v5
-        with:
-          path: immortalwrt/dl
-          key: dl-immortalwrt-x86
-          restore-keys: dl-immortalwrt-
-
-      - name: 复制 files 覆盖层
-        run: |
-          if [ -d config/files ]; then
-            cp -rv config/files immortalwrt/
-          fi
-
-      - name: 执行 diy.sh 自定义脚本
-        run: |
-          cp config/diy.sh immortalwrt/
-          chmod +x immortalwrt/diy.sh
-          cd immortalwrt
-          ./diy.sh
-
-      - name: 复制种子配置
-        run: |
-          cp config/configs/x86_64.seed immortalwrt/.config
-
-      - name: 展开配置
-        run: |
-          cd immortalwrt
-          make defconfig
-          bash ../config/.github/scripts/check-runtime-tools.sh . --config-only
-          bash ../config/.github/scripts/check-bettbox-packages.sh . --config-only
-          python3 ../config/.github/scripts/export-zen-support.py . --check-config
-          echo "=== 关键配置项 ==="
-          grep -E '^(CONFIG_TARGET|CONFIG_PACKAGE_luci)' .config | sort
-
-      - name: 验证设备配置
-        run: |
-          cd immortalwrt
-          if ! grep -q "CONFIG_TARGET_x86_64_DEVICE_generic=y" .config; then
-            echo "错误：x86/64 设备未在 .config 中选中！"
-            grep 'CONFIG_TARGET.*DEVICE_\|CONFIG_TARGET_x86' .config || echo "(无)"
-            exit 1
-          fi
-          echo "设备配置验证通过：x86/64 Generic"
-          # iperf3（测速工具）必须在配置中选中，避免编译期被 IGNORE_ERRORS=1 静默跳过
-          if ! grep -q "CONFIG_PACKAGE_iperf3=y" .config; then
-            echo "错误：iperf3 未在 .config 中选中！"
-            grep 'CONFIG_PACKAGE.*iperf3' .config || echo "(无)"
-            exit 1
-          fi
-          echo "iperf3 配置验证通过"
-
-      - name: 编译固件
-        run: |
-          cd immortalwrt
-          set -o pipefail
-
-          echo "=== 第一步：编译工具链 (tools) ==="
-          make tools/compile -j$(nproc) V=s 2>&1 | tee -a build.log || \
-            make tools/compile -j$(nproc) V=s 2>&1 | tee -a build.log || \
-            make tools/compile -j1 IGNORE_ERRORS=1 V=s 2>&1 | tee -a build.log
-
-          echo "=== 第二步：编译交叉工具链 (toolchain) ==="
-          make toolchain/compile -j$(nproc) V=s 2>&1 | tee -a build.log || \
-            make toolchain/compile -j$(nproc) V=s 2>&1 | tee -a build.log || \
-            make toolchain/compile -j1 IGNORE_ERRORS=1 V=s 2>&1 | tee -a build.log
-
-          echo "=== 第三步：编译内核/目标 (target) ==="
-          make target/compile -j$(nproc) V=s 2>&1 | tee -a build.log || \
-            make target/compile -j$(nproc) V=s IGNORE_ERRORS=1 2>&1 | tee -a build.log || \
-            make target/compile -j1 IGNORE_ERRORS=1 V=s 2>&1 | tee -a build.log
-
-          echo "=== 第四步：编译软件包 (package) ==="
-          make package/compile -j$(nproc) V=s IGNORE_ERRORS=1 2>&1 | tee -a build.log || \
-            make package/compile -j$(nproc) V=s IGNORE_ERRORS=1 2>&1 | tee -a build.log
-
-          echo "=== 第五步：生成包索引 ==="
-          make package/index V=s 2>&1 | tee -a build.log
-
-          echo "=== 第六步：安装软件包 ==="
-          make package/install -j$(nproc) V=s 2>&1 | tee -a build.log || \
-            make package/install -j1 V=s 2>&1 | tee -a build.log
-
-          echo "=== 第七步：生成固件 ==="
-          make target/install -j$(nproc) V=s 2>&1 | tee -a build.log || \
-            make target/install -j1 V=s 2>&1 | tee -a build.log
-
-        timeout-minutes: 360
-
-      - name: 保留匹配固件的 Zen 与内核模块
-        run: |
-          bash config/.github/scripts/check-runtime-tools.sh immortalwrt
-          bash config/.github/scripts/check-bettbox-packages.sh immortalwrt
-          python3 config/.github/scripts/export-zen-support.py immortalwrt --target x86/64
-
-      - name: 调试 - 列出构建输出
-        if: always()
-        run: |
-          echo "=== bin/targets 目录结构 ==="
-          find immortalwrt/bin/targets -type f 2>/dev/null | head -50 || echo "(空)"
-          echo ""
-          echo "=== build.log 最后 30 行 ==="
-          tail -30 immortalwrt/build.log 2>/dev/null || echo "(无 build.log)"
-
-      - name: 上传固件
-        uses: actions/upload-artifact@v7
-        with:
-          name: 10Wrt-immortalwrt-x86_64-${{ github.run_id }}
-          path: |
-            immortalwrt/bin/targets/**/*.img.gz
-            immortalwrt/bin/targets/**/*.img
-            immortalwrt/bin/targets/**/*.bin
-            immortalwrt/bin/targets/**/zen-support.json
-            immortalwrt/bin/targets/**/*.tar.gz
-            immortalwrt/bin/targets/**/immortalwrt-*-*
-          if-no-files-found: warn
-          retention-days: 7
-
-      - name: 生成固件清单
-        if: always()
-        run: |
-          echo "## 10Wrt ImmortalWrt x86/64 编译结果" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          if [ -d immortalwrt/bin/targets ]; then
-            echo "### 固件文件" >> $GITHUB_STEP_SUMMARY
-            find immortalwrt/bin/targets -type f \( \
-              -name "*.img.gz" -o -name "*.img" -o -name "*.bin" -o -name "*.tar.gz" \) | \
-              sort | sed 's/^/- /' >> $GITHUB_STEP_SUMMARY
-          fi
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### 管理地址: http://10.0.0.1" >> $GITHUB_STEP_SUMMARY
-
-      - name: 发布到 Release
-        run: |
-          FIRMWARE_DIR=$(find immortalwrt/bin/targets -mindepth 1 -type d -name "64" 2>/dev/null | head -1)
-          bash config/.github/scripts/publish-firmware.sh x86_64 "$FIRMWARE_DIR"
-        env:
-          GH_TOKEN: ${{ github.token }}
-
-      - name: 清理旧 Release/Tag（ImmortalWrt 每设备系列仅保留最新 7 个）
-        run: |
-          # 仅清理 ImmortalWrt，按设备各保留最新 7 个；旧 Tag 通过标题区分源码。
-          # 更旧的 Release 与其 git tag 一并删除（--cleanup-tag）。
-          # 若构建失败则本步骤不执行，不会误删。
-          for DEVICE in r5c x86_64; do
-            PREFIX="immortalwrt-${DEVICE}"
-            echo "=== 清理前缀 ${PREFIX}（保留最新 7 个）==="
-            gh api "repos/${{ github.repository }}/releases?per_page=100" \
-              --jq 'sort_by(.published_at // .created_at) | reverse | .[] | select((.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+-t[0-9]{6}-'"${PREFIX}"'-[0-9]+-[0-9]+$")) or (.tag_name | startswith("'"${PREFIX}-"'")) or ((.tag_name | startswith("'"${DEVICE}-"'")) and (.name | startswith("10Wrt ImmortalWrt ")))) | .tag_name' 2>/dev/null \
-              | tail -n +8 | while read -r TAG; do
-                echo "删除旧 Release/Tag: ${TAG}"
-                gh release delete "$TAG" --yes --cleanup-tag \
-                  --repo ${{ github.repository }} || \
-                  echo "警告：删除 ${TAG} 失败，已跳过"
-              done
-          done
-          echo "清理完成"
-        env:
-          GH_TOKEN: ${{ github.token }}
-
-      - name: 清理旧 dl 缓存（每个 key 仅保留最新 1 个版本）
-        run: |
-          # Actions 免费额度仅 0.5GB 存储（缓存+构件），dl 缓存每次构建都会给同一 key 新增一个版本，
-          # 不清理会持续累积。这里只保留每个 key 最新 1 个版本，其余删除。
-          for KEY in dl-immortalwrt-x86 dl-immortalwrt-r5c; do
-            echo "=== 清理缓存前缀 ${KEY} ==="
-            gh api "repos/${{ github.repository }}/actions/caches?per_page=100" \
-              --jq '.actions_caches[] | select(.key | startswith("'"$KEY"'")) | [.id, .created_at] | @tsv' 2>/dev/null \
-              | sort -k2,2r | tail -n +2 | cut -f1 | while read -r CID; do
-                echo "删除缓存: ${CID}"
-                gh api --method DELETE "repos/${{ github.repository }}/actions/caches/${CID}" || \
-                  echo "警告：删除缓存 ${CID} 失败，已跳过"
-              done
-          done
-          echo "dl 缓存清理完成"
-        env:
-          GH_TOKEN: ${{ github.token }}
+    uses: ./.github/workflows/build-common.yml
+    with:
+      target: x86_64
+      distro: ${{ inputs.distro || 'openwrt' }}
+      version: ${{ inputs.version || 'openwrt-25.12' }}
+      zen_ref: ${{ inputs.zen_ref || 'main' }}
+      publish_release: ${{ inputs.publish_release }}

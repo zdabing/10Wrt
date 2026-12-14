@@ -1,7 +1,8 @@
 # 编译产物
 __pycache__/
-openwrt/
-immortalwrt/
+rust-dist-cache/
+/openwrt/
+/immortalwrt/
 bin/
 build_dir/
 dl/

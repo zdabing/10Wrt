@@ -10,11 +10,17 @@ jobs:
   cleanup:
     runs-on: ubuntu-latest
     steps:
-      - name: 清理 dl 缓存（每个 key 仅保留最新 1 个版本）
+      - name: 清理 dl 与 Rust 缓存（每个前缀仅保留最新 1 个版本）
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for KEY in dl-immortalwrt-x86 dl-immortalwrt-r5c; do
+          for KEY in \
+            dl-openwrt-x86 \
+            dl-openwrt-r5c \
+            dl-immortalwrt-x86 \
+            dl-immortalwrt-r5c \
+            rust-dist-v1-openwrt- \
+            rust-dist-v1-immortalwrt-; do
             echo "=== 清理缓存前缀 ${KEY} ==="
             gh api "repos/${{ github.repository }}/actions/caches?per_page=100" \
               --jq '.actions_caches[] | select(.key | startswith("'"$KEY"'")) | [.id, .created_at] | @tsv' 2>/dev/null \
@@ -24,7 +30,7 @@ jobs:
                   echo "警告：删除缓存 ${CID} 失败，已跳过"
               done
           done
-          echo "dl 缓存清理完成"
+          echo "dl 与 Rust 缓存清理完成"
 
       - name: 清理超过 7 天的构建构件
         env:

@@ -1,10 +1,16 @@
 #!/bin/bash
 # ============================================================
-# diy.sh — ImmortalWrt 自定义配置脚本
+# diy.sh — OpenWrt / ImmortalWrt 自定义配置脚本
 # 接管 feeds 更新/安装，替换优化版软件包，添加第三方插件
 # ============================================================
 
 set -e
+
+# 在 feeds 更新前读取 seed，避免 feeds 刷新 .config 时改变安装清单。
+SEED_FILE=${1:-.config}
+[ -f "$SEED_FILE" ] || { echo "错误：缺少种子配置：$SEED_FILE" >&2; exit 1; }
+mapfile -t SEED_PACKAGES < <(sed -n 's/\r$//; s/^CONFIG_PACKAGE_\([^=]*\)=[ym]$/\1/p' "$SEED_FILE" | sort -u)
+(( ${#SEED_PACKAGES[@]} > 0 )) || { echo '错误：seed 未选择任何软件包' >&2; exit 1; }
 
 echo ">>> [diy.sh] 开始自定义配置..."
 
@@ -12,8 +18,8 @@ echo ">>> [diy.sh] 开始自定义配置..."
 sed -i 's/-Os/-O2/g' include/target.mk
 echo ">>> 编译优化级别：Os → O2"
 
-# ---- 在版本信息中附加 immortalwrt 源码提交日期 ----
-# 取当前 immortalwrt 仓库 HEAD 提交的日期（即这份代码基于的上游提交日）
+# ---- 在版本信息中附加 openwrt 源码提交日期 ----
+# 取当前 openwrt 仓库 HEAD 提交的日期（即这份代码基于的上游提交日）
 # 直接写入 base-files 的 openwrt_release / banner，不依赖 version.mk 模板，跨版本（含 26.x）通用
 BUILD_DATE=$(git show -s --format=%cs HEAD 2>/dev/null || date +%Y-%m-%d)
 RELEASE_FILE="package/base-files/files/etc/openwrt_release"
@@ -30,7 +36,7 @@ BANNER_FILE="package/base-files/files/etc/banner"
 if [ -f "$BANNER_FILE" ]; then
     sed -i "/Build date:/d" "$BANNER_FILE"
     # 同时把编译信息追加到 banner 描述行（LuCI 概览页显示的就是这一行）
-    sed -i "s/ImmortalWrt [^ ]* [^,]*, [^ ]*/& (Build ${BUILD_DATE})/" "$BANNER_FILE"
+    sed -E -i "s/(OpenWrt|ImmortalWrt) [^ ]* [^,]*, [^ ]*/& (Build ${BUILD_DATE})/" "$BANNER_FILE"
     echo "Build date: ${BUILD_DATE}" >> "$BANNER_FILE"
     echo ">>> 构建日期已写入 banner"
 fi
@@ -71,9 +77,11 @@ NODE_BACKUP=$(mktemp -d)
 cp -rf feeds/packages/lang/node "$NODE_BACKUP/" 2>/dev/null || true
 rm -rf feeds/packages/lang/node
 TMP_ADD=$(mktemp -d)
-git clone --depth 1 --filter=blob:none --sparse https://github.com/QiuSimons/OpenWrt-Add.git "$TMP_ADD" 2>/dev/null
-(cd "$TMP_ADD" && git sparse-checkout set feeds_packages_lang_node-prebuilt)
-if [ -d "$TMP_ADD/feeds_packages_lang_node-prebuilt" ]; then
+NODE_PREBUILT_REV=""
+if git clone --depth 1 --filter=blob:none --sparse https://github.com/QiuSimons/OpenWrt-Add.git "$TMP_ADD" 2>/dev/null && \
+   (cd "$TMP_ADD" && git sparse-checkout set feeds_packages_lang_node-prebuilt) && \
+   [ -d "$TMP_ADD/feeds_packages_lang_node-prebuilt" ]; then
+    NODE_PREBUILT_REV=$(git -C "$TMP_ADD" rev-parse HEAD)
     cp -rf "$TMP_ADD/feeds_packages_lang_node-prebuilt" feeds/packages/lang/node
     echo ">>> Node.js 已替换为预编译版"
 else
@@ -87,7 +95,9 @@ echo ">>> Nginx / uwsgi 性能优化..."
 # Nginx
 sed -i "s/large_client_header_buffers 2 1k/large_client_header_buffers 4 32k/g" feeds/packages/net/nginx-util/files/uci.conf.template 2>/dev/null || true
 sed -i "s/client_max_body_size 128M/client_max_body_size 2048M/g" feeds/packages/net/nginx-util/files/uci.conf.template 2>/dev/null || true
-sed -i '/client_max_body_size/a\\tclient_body_buffer_size 8192M;' feeds/packages/net/nginx-util/files/uci.conf.template 2>/dev/null || true
+# 大请求超过缓冲区后写入临时文件，避免在内存有限的路由器上为上传分配数 GiB 内存。
+sed -i '/client_body_buffer_size/d' feeds/packages/net/nginx-util/files/uci.conf.template 2>/dev/null || true
+sed -i '/client_max_body_size/a\\tclient_body_buffer_size 512K;' feeds/packages/net/nginx-util/files/uci.conf.template 2>/dev/null || true
 sed -i '/client_max_body_size/a\\tserver_names_hash_bucket_size 128;' feeds/packages/net/nginx-util/files/uci.conf.template 2>/dev/null || true
 sed -i '/ubus_parallel_req/a\        ubus_script_timeout 600;' feeds/packages/net/nginx/files-luci-support/60_nginx-luci-support 2>/dev/null || true
 sed -ri "/luci-webui.socket/i\ \t\tuwsgi_send_timeout 600\;\n\t\tuwsgi_connect_timeout 600\;\n\t\tuwsgi_read_timeout 600\;" feeds/packages/net/nginx/files-luci-support/luci.locations 2>/dev/null || true
@@ -104,43 +114,91 @@ sed -i 's/cheaper = 1/cheaper = 2/g' feeds/packages/net/uwsgi/files-luci-support
 sed -i 's/option timeout 30/option timeout 60/g' package/system/rpcd/files/rpcd.config 2>/dev/null || true
 sed -i 's#20) \* 1000#60) \* 1000#g' feeds/luci/modules/luci-base/htdocs/luci-static/resources/rpc.js 2>/dev/null || true
 
-# ---- 安装 feeds ----
-echo ">>> 安装 feeds..."
-./scripts/feeds install -a
-
 # ============================================================
-# 自定义软件包（按项目放入 package/，由构建系统直接扫描）
+# 第三方插件（先准备所有软件源，再按 seed 安装）
 # ============================================================
 
-mkdir -p package/zen package/bettbox
+mkdir -p custom-packages
+SOURCE_REVISIONS_FILE="custom-packages/.source-revisions.tsv"
+: > "$SOURCE_REVISIONS_FILE"
+if [ -n "$NODE_PREBUILT_REV" ]; then
+    printf '%s\t%s\t%s\n' 'node-prebuilt' 'https://github.com/QiuSimons/OpenWrt-Add.git' "$NODE_PREBUILT_REV" >> "$SOURCE_REVISIONS_FILE"
+fi
 
-# 从自有 zdabing/luci-zen 项目导入两个软件包（luci-zen 后端与 luci-app-zen 前端/主题），单独放入 package/zen。
-# 这是编译源码目录，不注册为 feed，也不生成虚假的在线 APK 仓库。
+clone_required() {
+    local repo="$1" dst="$2" name="$3" branch="$4"
+    local branch_opt=()
+    [ -n "$branch" ] && branch_opt=(-b "$branch")
+    if git clone --depth 1 "${branch_opt[@]}" "$repo" "$dst" 2>/dev/null; then
+        printf '%s\t%s\t%s\n' "$name" "$repo" "$(git -C "$dst" rev-parse HEAD)" >> "$SOURCE_REVISIONS_FILE"
+        echo ">>> 已添加 $name"
+    else
+        rm -rf "$dst"
+        echo "!!! 错误：必需软件源 $name 克隆失败"
+        return 1
+    fi
+}
+
+# 暂停 Quickfile：上游改为 Rust 源码版，当前工具链链接失败。
+# clone_required "https://github.com/sbwml/luci-app-quickfile.git" "custom-packages/quickfile" "luci-app-quickfile"
+# 从同一份 luci-zen 源码集成 Rust/eBPF 后端 (luci-zen) 与主题/LuCI 控制台前端 (luci-app-zen)。
 ZEN_SOURCE=$(mktemp -d)
-git clone --depth 1 --branch "${ZEN_REF:-main}" https://github.com/zdabing/luci-zen.git "$ZEN_SOURCE"
+clone_required "https://github.com/zdabing/luci-zen.git" "$ZEN_SOURCE" "luci-zen" "${ZEN_REF:-main}"
 for pkg in luci-zen luci-app-zen; do
     test -f "$ZEN_SOURCE/$pkg/Makefile"
-    mkdir -p "package/zen/$pkg"
-    cp -R "$ZEN_SOURCE/$pkg/." "package/zen/$pkg/"
+    cp -R "$ZEN_SOURCE/$pkg" "custom-packages/$pkg"
 done
-echo ">>> 已集成 Zen 主题与流量统计：$(git -C "$ZEN_SOURCE" rev-parse HEAD)"
 rm -rf "$ZEN_SOURCE"
+# 主题 Makefile 自包含，中文翻译由 luci-base/host 的 po2lmo 生成并随包安装。
+# Rust/C LTO 的 SQLite 链接兼容配置由 Zen 自身 Makefile 提供。
 
-# 从自有 zdabing/Z_bett 项目导入 bettbox 与 luci-app-bettbox，单独放入 package/bettbox。
-# 仅稀疏检出两个 OpenWrt 软件包目录，避免拉取完整上游源码，也不注册为在线 feed。
+# 从自有 zdabing/Z_bett 项目集成 bettbox 与 luci-app-bettbox（稀疏检出仅拉取包目录）。
 BETTBOX_SOURCE=$(mktemp -d)
-git clone --depth 1 --filter=blob:none --sparse --branch "${BETTBOX_REF:-main}" https://github.com/zdabing/Z_bett.git "$BETTBOX_SOURCE"
-(cd "$BETTBOX_SOURCE" && git sparse-checkout set bettbox luci-app-bettbox)
+if git clone --depth 1 --filter=blob:none --sparse -b "${BETTBOX_REF:-main}" "https://github.com/zdabing/Z_bett.git" "$BETTBOX_SOURCE" && \
+   (cd "$BETTBOX_SOURCE" && git sparse-checkout set bettbox luci-app-bettbox); then
+    printf '%s\t%s\t%s\n' "Z_bett" "https://github.com/zdabing/Z_bett.git" "$(git -C "$BETTBOX_SOURCE" rev-parse HEAD)" >> "$SOURCE_REVISIONS_FILE"
+    echo ">>> 已添加 Z_bett"
+else
+    rm -rf "$BETTBOX_SOURCE"
+    echo "!!! 错误：必需软件源 Z_bett 克隆失败"
+    exit 1
+fi
 for pkg in bettbox luci-app-bettbox; do
     test -f "$BETTBOX_SOURCE/$pkg/Makefile"
-    mkdir -p "package/bettbox/$pkg"
-    cp -R "$BETTBOX_SOURCE/$pkg/." "package/bettbox/$pkg/"
+    cp -R "$BETTBOX_SOURCE/$pkg" "custom-packages/$pkg"
 done
-echo ">>> 已集成 Bettbox：$(git -C "$BETTBOX_SOURCE" rev-parse HEAD)"
 rm -rf "$BETTBOX_SOURCE"
 
-# ---- 默认使用 Zen 主题 ----
+# 将首次启动的默认主题设为 Zen。
 sed -i 's|/luci-static/bootstrap|/luci-static/zen|g' feeds/luci/modules/luci-base/root/etc/config/luci
 echo ">>> 默认主题已改为 Zen (/luci-static/zen)"
+
+# 默认语言固定为简体中文（需配合 seed 里的 CONFIG_LUCI_LANG_zh_Hans 全局开关）
+LUCI_CFG="feeds/luci/modules/luci-base/root/etc/config/luci"
+if [ -f "$LUCI_CFG" ]; then
+    if grep -q 'option lang' "$LUCI_CFG"; then
+        sed -i 's/^\([[:space:]]*option lang \).*/\1zh_cn/' "$LUCI_CFG"
+    else
+        sed -i '/^config core/a\\toption lang zh_cn' "$LUCI_CFG"
+    fi
+    echo ">>> LuCI 默认语言已设为 zh_cn"
+fi
+
+# ---- 将 custom-packages 注册为本地 feed ----
+echo ">>> 注册 custom-packages 为本地 feed..."
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+NEW_FEED="src-link new ${SCRIPT_DIR}/custom-packages"
+if ! grep -qF "$NEW_FEED" feeds.conf.default; then
+    echo "$NEW_FEED" >> feeds.conf.default
+fi
+./scripts/feeds update new
+# 重建被本地修改过的包索引（Node.js / LuCI），不重新下载。
+./scripts/feeds update -i packages luci
+
+# 清理旧的全量 feed 链接，只注册 seed 所需的源包及其递归依赖。
+# feeds install 自动处理运行依赖和 /host 构建依赖；同一源包的变体仍会一起注册。
+./scripts/feeds uninstall -a
+./scripts/feeds install -p new "${SEED_PACKAGES[@]}"
+echo ">>> 已按 seed 注册 ${#SEED_PACKAGES[@]} 个软件包及其依赖"
 
 echo ">>> [diy.sh] 自定义配置完成"

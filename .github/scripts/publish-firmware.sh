@@ -18,18 +18,24 @@ if ((${#assets[@]} == 0)); then
   exit 1
 fi
 
+# Record build completion in the release title and notes.
+# The tag name was already stamped into the firmware before image generation.
+epoch=$(date +%s)
+display_date=$(TZ=UTC-8 date -d "@$epoch" +'%Y-%m-%d %H:%M:%S')
+tag=${FIRMWARE_TAG:?Expected the tag stamped into the firmware identity}
+distro_label=${DISTRO_LABEL:-OpenWrt}
+title="10Wrt ${distro_label} ${device_title} — ${display_date} (UTC+8) · #${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+
+# Keep the existing firmware identity, checksums and update metadata together.
 if [[ -f "$firmware_dir/zen-support.tar.gz" ]]; then
   assets+=("$firmware_dir/zen-support.tar.gz" "$firmware_dir/zen-support.json")
 fi
 
-# Capture one instant for the tag and title, including
-# builds crossing midnight. Numeric version fields have no leading zeroes.
-epoch=$(date +%s)
-version_date=$(TZ=UTC-8 date -d "@$epoch" +'%Y.%-m.%-d')
-clock=$(TZ=UTC-8 date -d "@$epoch" +%H%M%S)
-display_date=$(TZ=UTC-8 date -d "@$epoch" +'%Y-%m-%d %H:%M:%S')
-tag="v${version_date}-t${clock}-immortalwrt-${device}-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-title="10Wrt ImmortalWrt ${device_title} — ${display_date} (UTC+8) · #${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+for name in SHA256SUMS 10wrt-packages.manifest 10wrt-sources.tsv 10wrt-update.json 10wrt-update-notes.md; do
+  test -s "$firmware_dir/$name"
+done
+assets+=("$firmware_dir/SHA256SUMS" "$firmware_dir/10wrt-packages.manifest"
+         "$firmware_dir/10wrt-sources.tsv" "$firmware_dir/10wrt-update.json")
 
 notes=$(mktemp)
 trap 'rm -f "$notes"' EXIT
@@ -40,6 +46,7 @@ cat > "$notes" <<EOF
 - 配置源码提交：${GITHUB_SHA}
 - 构建记录：https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
 EOF
+cat "$firmware_dir/10wrt-update-notes.md" >> "$notes"
 # Let the release API create the tag at the exact configuration commit.
 # Cleanup sorts by published_at; it does not require an annotated tag date.
 gh release create "$tag" "${assets[@]}" --target "$GITHUB_SHA" \
