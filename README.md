@@ -144,7 +144,7 @@ git push
 2. 选择 **Build NanoPi R5C** 或 **Build x86/64**
 3. 点击 **Run workflow** → 保持分支 `main` → 在 **源码发行版** 选择 `openwrt`（默认）或 `immortalwrt` → 在 **源码分支** 输入框中确认或修改版本（默认 `openwrt-25.12`）→ 点击 **Run workflow**
 
-两个目标工作流均可选择 **Zen 源码分支或标签**（默认 `main`；验收修复版填 `codex/router-acceptance`，与 10Wrt 配置分支及固件源码分支相互独立，构建记录会保存实际检出的 Zen 提交号）以及 **是否发布 Release**：R5C 默认关闭仅生成 artifact，x86/64 默认开启；测试 ImmortalWrt 或试编时可按需取消勾选。
+两个目标工作流均默认从 `main` 检出 Zen 源码，并默认勾选 **是否发布 Release**；试编或仅需构件（artifact）时可按需取消勾选。
 
 **方式二：推送代码自动触发**
 - 如需推送触发，在 workflow 文件中添加 `push` 触发器即可

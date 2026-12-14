@@ -16,11 +16,6 @@ on:
         description: 'OpenWrt / ImmortalWrt 源码分支'
         required: true
         type: string
-      zen_ref:
-        description: 'Zen 源码分支或标签'
-        required: false
-        default: 'main'
-        type: string
       publish_release:
         description: '是否发布 Release 并清理旧版本'
         required: false
@@ -37,7 +32,6 @@ jobs:
 
     env:
       SOURCE_VERSION: ${{ inputs.version }}
-      ZEN_REF: ${{ inputs.zen_ref }}
 
     steps:
       - name: 检出配置仓库
