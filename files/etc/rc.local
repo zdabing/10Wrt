@@ -2,6 +2,9 @@
 # the init system has finished its tasks.
 # By default this file does nothing.
 
+# NanoPi R5C 网卡 IRQ 亲和 / RPS / EEE / CPU 调频静态调优（非 R5C 设备自动跳过）
+[ -x /usr/libexec/10wrt-r5c-tune.sh ] && /usr/libexec/10wrt-r5c-tune.sh --wait >/dev/null 2>&1 &
+
 # 小米 CDN 坏节点规避：开机首跑（脚本内部会等 WAN 就绪），之后由 cron 每 15 分钟接管
 /root/mijia-guard.sh >/dev/null 2>&1 &
 

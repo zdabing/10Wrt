@@ -88,12 +88,12 @@
 
 ### 首次启动自动配置
 
-- 开启 **Packet Steering**（全核软中断均衡 `packet_steering='2'` + RFS 流亲和 `steering_flows='128'`）
-- 默认通过 `etc/sysctl.d/99-10wrt-network.conf` 启用 **TCP BBR** 并调优 socket 缓冲、网卡接收队列及 RFS 流表（用户可在 `/etc/sysctl.conf` 覆盖）
-- 默认启用 **irqbalance** 分配硬件中断；R5C 启用网卡多接收/发送队列与 RSS（OpenWrt 使用 `kmod-r8125-rss` 与普通 `kmod-r8125` 互斥；ImmortalWrt 的 `kmod-r8125` 已内置 RSS，无需独立变体）。
+- **x86/64**：开启 **Packet Steering**（全核软中断均衡 `packet_steering='2'` + RFS 流亲和 `steering_flows='4096'`）与 **irqbalance**
+- **NanoPi R5C**：启用双 RTL8125BG 硬件 RSS（OpenWrt 使用 `kmod-r8125-rss` 与普通 `kmod-r8125` 互斥；ImmortalWrt 的 `kmod-r8125` 已内置 RSS，无需独立变体），关闭会与静态亲和冲突的全局 `packet_steering` 和 `irqbalance`，并由 `/usr/libexec/10wrt-r5c-tune.sh` 在开机与 WAN 上线时应用静态 MSI-X IRQ 亲和、PPPoE 单队列定向 RPS/RFS、关闭网卡 EEE 节能及 CPU `performance` 调频
+- 默认通过 `etc/sysctl.d/99-10wrt-network.conf` 启用 **TCP BBR** 并调优默认/最大 socket 缓冲、NAPI 轮询预算、RFS 流表及 TCP 握手/低延迟参数（用户可在 `/etc/sysctl.conf` 覆盖）
 - 时区设为 `Asia/Shanghai`
 - Luci 诊断地址改为国内站点（`www.doubao.com`）
-- 启动小米 CDN 坏节点规避（`/root/mijia-guard.sh`，之后每 15 分钟由 cron 接管）
+- 启动小米 CDN 坏节点规避（`/root/mijia-guard.sh`，之后每 15 分钟由 cron 接管；更新 `/etc/hosts` 时通过 `SIGHUP` 热重载 `dnsmasq`）
 
 ### 小米 CDN 坏节点规避
 
@@ -197,8 +197,11 @@ dd if=openwrt-*-x86-64-generic-ext4-combined-efi.img of=/dev/sdX bs=4M status=pr
 │       ├── x86_64.seed                       # ImmortalWrt x86/64 种子配置
 │       └── r5c.seed                          # ImmortalWrt NanoPi R5C 种子配置
 ├── files/
-│   ├── etc/sysctl.d/99-10wrt-network.conf    # 网络缓冲与 BBR 调优
+│   ├── etc/hotplug.d/iface/99-wan-fix        # WAN 上线防火墙刷新与 R5C 调优触发
+│   ├── etc/rc.local                          # 开机自启任务（R5C 调优、小米 CDN 规避）
+│   ├── etc/sysctl.d/99-10wrt-network.conf    # 网络缓冲、NAPI 预算、TCP 与 BBR 调优
 │   ├── etc/uci-defaults/99-init-settings     # 首次启动脚本
+│   ├── usr/libexec/10wrt-r5c-tune.sh         # NanoPi R5C 静态 IRQ/RPS/EEE/CPU 调优
 │   └── root/
 │       ├── mijia-guard.sh                    # 小米 CDN 坏节点体检与规避
 │       └── mijia-bypass-test.sh              # LAN 入口旁路自测

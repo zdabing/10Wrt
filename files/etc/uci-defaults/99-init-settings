@@ -4,15 +4,26 @@
 # 避免开机早期 restart 与 netifd/wan 拨号产生时序竞争（导致升级后首次无网络）。
 # 服务刷新交给 OpenWrt 后续正常启动流程接管。
 
-# ---- Packet Steering（全核软中断均衡 + RFS 流亲和）----
-uci -q get network.globals.packet_steering >/dev/null || \
-uci set network.globals.packet_steering='2'
-uci -q get network.globals.steering_flows >/dev/null || \
-uci set network.globals.steering_flows='128'
-
-# ---- IRQ Balance（自动分配硬件中断）----
-if [ -x /etc/init.d/irqbalance ]; then
-    uci set irqbalance.irqbalance.enabled='1'
+# ---- Packet Steering 与 IRQ Balance（按设备区分策略）----
+board=$(cat /tmp/sysinfo/board_name 2>/dev/null)
+if [ "$board" = "friendlyarm,nanopi-r5c" ]; then
+    # R5C 双 RTL8125BG 启用了硬件 RSS，由 /usr/libexec/10wrt-r5c-tune.sh 做静态 IRQ 亲和
+    # 及 PPPoE 单队列定向 RPS；关闭全局 packet_steering 与 irqbalance 避免与静态亲和打架。
+    uci set network.globals.packet_steering='0'
+    if [ -x /etc/init.d/irqbalance ]; then
+        uci set irqbalance.irqbalance.enabled='0'
+    fi
+else
+    # x86/64 及其他平台：开启全核软中断均衡 + RFS 流亲和 + irqbalance
+    uci -q get network.globals.packet_steering >/dev/null || \
+        uci set network.globals.packet_steering='2'
+    cur_flows=$(uci -q get network.globals.steering_flows)
+    if [ -z "$cur_flows" ] || [ "$cur_flows" = "128" ]; then
+        uci set network.globals.steering_flows='4096'
+    fi
+    if [ -x /etc/init.d/irqbalance ]; then
+        uci set irqbalance.irqbalance.enabled='1'
+    fi
 fi
 
 # ---- 时区设为 Asia/Shanghai ----

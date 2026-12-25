@@ -17,4 +17,7 @@ logger -t "wan-fix" "WAN 已稳定，刷新防火墙规则..."
 # 清理老旧 conntrack 条目（来自断连前的失效会话）
 [ -f /proc/net/nf_conntrack ] && echo f > /proc/net/nf_conntrack 2>/dev/null
 
+# R5C 网卡 IRQ/RPS/EEE/CPU 调频静态调优（PPPoE 重拨或链路重置后自愈，非 R5C 自动跳过）
+[ -x /usr/libexec/10wrt-r5c-tune.sh ] && /usr/libexec/10wrt-r5c-tune.sh >/dev/null 2>&1 || true
+
 logger -t "wan-fix" "防火墙规则刷新完成"

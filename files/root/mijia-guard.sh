@@ -11,7 +11,7 @@ LOG=/root/mijia-guard.log
 NFT_FILE=/etc/mijia-fix.nft
 STATE_PINS=/tmp/mijia-guard.pins
 STATE_NFT=/tmp/mijia-guard.nft.md5
-RESOLVER=223.5.5.5
+RESOLVER=119.29.29.29
 DOMAINS="api.io.mi.com ot.io.mi.com userio.io.mi.com io.mi.com api.home.mi.com"
 PIN_DOMAINS="api.io.mi.com ot.io.mi.com"
 SEEDS="111.206.191.135 111.206.191.142 111.206.191.146 111.206.174.193 111.206.174.204 120.52.181.49 120.52.181.52 123.125.102.215"
@@ -33,6 +33,14 @@ wait_wan(){
 
 in_list(){ case " $1 " in *" $2 "*) return 0;; *) return 1;; esac; }
 
+reload_dnsmasq(){
+	pids=$(pidof dnsmasq 2>/dev/null)
+	if [ -n "$pids" ]; then
+		kill -HUP $pids 2>/dev/null && return 0
+	fi
+	/etc/init.d/dnsmasq reload >/dev/null 2>&1
+}
+
 wait_wan || { log "WARN wan not ready, skip"; exit 1; }
 WAN_DEV=$(wan_dev)
 
@@ -40,7 +48,7 @@ WAN_DEV=$(wan_dev)
 CAND=""
 for ip in $SEEDS; do in_list "$CAND" "$ip" || CAND="$CAND $ip"; done
 for d in $DOMAINS; do
-	for ip in $(nslookup "$d" "$RESOLVER" 2>/dev/null | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | grep -vE '^(127\.|10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|223\.5\.5\.5$)' | sort -u); do
+	for ip in $(nslookup "$d" "$RESOLVER" 2>/dev/null | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | grep -vE '^(127\.|10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)' | grep -Fxv "$RESOLVER" | sort -u); do
 		in_list "$CAND" "$ip" || CAND="$CAND $ip"
 	done
 done
@@ -77,14 +85,14 @@ if [ -n "$PIN_BLOCK" ]; then
 		sed -i "\@$MARKER@d" /etc/hosts
 		printf '%s' "$PIN_BLOCK" >> /etc/hosts
 		printf '%s' "$PIN_BLOCK" > "$STATE_PINS"
-		/etc/init.d/dnsmasq restart >/dev/null 2>&1
+		reload_dnsmasq
 		log "hosts pinned: $TGT $(echo $GOOD | awk '{print $2}') -> $PIN_DOMAINS"
 	fi
 else
 	if [ -s "$STATE_PINS" ] || grep -Fq "$MARKER" /etc/hosts; then
 		sed -i "\@$MARKER@d" /etc/hosts
 		rm -f "$STATE_PINS"
-		/etc/init.d/dnsmasq restart >/dev/null 2>&1
+		reload_dnsmasq
 		log "WARN no healthy node, pins removed"
 	fi
 fi
