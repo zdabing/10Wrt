@@ -35,6 +35,18 @@ uci set luci.diag.dns='www.doubao.com'
 uci set luci.diag.ping='www.doubao.com'
 uci set luci.diag.route='www.doubao.com'
 
+# ---- Watchcat 断网自愈默认配置（避免上游默认 ping 8.8.8.8 导致国内误重启整机）----
+if [ -f /etc/config/watchcat ] && \
+   [ "$(uci -q get watchcat.@watchcat[0].mode)" = "ping_reboot" ] && \
+   [ "$(uci -q get watchcat.@watchcat[0].pinghosts)" = "8.8.8.8" ]; then
+    uci set watchcat.@watchcat[0].mode='restart_iface'
+    uci set watchcat.@watchcat[0].interface='@wan'
+    uci set watchcat.@watchcat[0].period='15m'
+    uci set watchcat.@watchcat[0].pinghosts='119.29.29.29 223.5.5.5'
+    uci set watchcat.@watchcat[0].reset_failure_timer='1'
+    uci -q delete watchcat.@watchcat[0].forcedelay
+fi
+
 # ---- TCP MSS 钳制（PPPoE MTU 1492 -> MSS 1452）----
 # 动态定位 wan 防火墙区域，避免硬编码 zone 索引错位
 wan_idx=$(uci show firewall | grep "name='wan'" | cut -d'[' -f2 | cut -d']' -f1 | head -n1)

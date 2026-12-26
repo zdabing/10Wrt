@@ -46,6 +46,8 @@
 | **luci-app-ttyd** | 网页终端 | |
 | **luci-app-librespeed** | LibreSpeed 测速客户端：路由器主动测指定测速服务器，支持定时任务与历史记录（界面为英文，上游暂无中文翻译） | 官方 feed（luci + packages） |
 | **luci-app-firewall** | 防火墙管理 | |
+| **luci-app-banip** | 基于 `fw4` nftables 集合的防扫描/黑名单拦截（默认关闭，按需在 LuCI 启用） | 官方 feed（luci + packages） |
+| **luci-app-watchcat** | 断网自愈看门狗（默认改为国内双 DNS 探活并仅重拨 `@wan`，避免误重启整机） | 官方 feed（luci + packages） |
 | **luci-app-zen** | Zen 主题与流量分析控制台（默认主题）：登录页、首页仪表盘、明暗切换、响应式侧栏、历史用量及通知 | [zdabing/luci-zen](https://github.com/zdabing/luci-zen) |
 | **luci-zen** | Zen Rust/eBPF 流量统计与识别后端（提供 `zen-traffic` 服务） | [zdabing/luci-zen](https://github.com/zdabing/luci-zen) |
 
@@ -93,6 +95,7 @@
 - 默认通过 `etc/sysctl.d/99-10wrt-network.conf` 启用 **TCP BBR** 并调优默认/最大 socket 缓冲、NAPI 轮询预算、RFS 流表及 TCP 握手/低延迟参数（用户可在 `/etc/sysctl.conf` 覆盖）
 - 时区设为 `Asia/Shanghai`
 - Luci 诊断地址改为国内站点（`www.doubao.com`）
+- `watchcat` 默认规则改为国内双 DNS（`119.29.29.29 223.5.5.5`）探活并仅重启 `@wan`（15 分钟窗口，不盲目重启整机）；`banip` 默认关闭待按需启用
 - 启动小米 CDN 坏节点规避（`/root/mijia-guard.sh`，之后每 15 分钟由 cron 接管；更新 `/etc/hosts` 时通过 `SIGHUP` 热重载 `dnsmasq`）
 
 ### 小米 CDN 坏节点规避
