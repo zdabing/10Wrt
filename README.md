@@ -202,6 +202,7 @@ dd if=openwrt-*-x86-64-generic-ext4-combined-efi.img of=/dev/sdX bs=4M status=pr
 │   ├── etc/sysctl.d/99-10wrt-network.conf    # 网络缓冲、NAPI 预算、TCP 与 BBR 调优
 │   ├── etc/uci-defaults/99-init-settings     # 首次启动脚本
 │   ├── usr/libexec/10wrt-r5c-tune.sh         # NanoPi R5C 静态 IRQ/RPS/EEE/CPU 调优
+│   ├── usr/libexec/platform/packet-steering.sh # R5C packet_steering 接管钩子（防止回退 RPS）
 │   └── root/
 │       ├── mijia-guard.sh                    # 小米 CDN 坏节点体检与规避
 │       └── mijia-bypass-test.sh              # LAN 入口旁路自测
